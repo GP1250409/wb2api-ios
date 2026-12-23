@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
-    name: 单元测试
-    runs-on: macos-15
-    timeout-minutes: 40
+  build-and-test:
+    name: 单元测试与无签名 IPA
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -52,28 +52,8 @@ jobs:
         with:
           name: test-log
           path: /tmp/test.log
+          if-no-files-found: ignore
           retention-days: 7
-
-  ipa:
-    name: 无签名 IPA
-    needs: test
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 安装 XcodeGen
-        run: brew install xcodegen
-
-      - name: 生成工程
-        run: xcodegen generate
-
-      - name: 选择最新 Xcode（需要 iOS 26 SDK）
-        run: |
-          CANDIDATE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          echo "使用 $CANDIDATE"
-          sudo xcode-select -s "$CANDIDATE"
-          xcodebuild -version
 
       - name: 编译真机包（未签名）
         run: |
