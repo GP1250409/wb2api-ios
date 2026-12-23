@@ -24,7 +24,17 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: 安装 XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            if curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip \
+              && unzip -qo /tmp/xcodegen.zip -d /tmp/xcodegen-pkg \
+              && [ -f /tmp/xcodegen-pkg/xcodegen/install.sh ]; then
+              (cd /tmp/xcodegen-pkg/xcodegen && sudo ./install.sh)
+            else
+              brew install xcodegen
+            fi
+          fi
+          xcodegen --version
 
       - name: 生成工程
         run: xcodegen generate
