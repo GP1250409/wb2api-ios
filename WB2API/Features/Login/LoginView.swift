@@ -4,7 +4,11 @@ import SwiftUI
 ///
 /// 轮询用 `.task(id:)` 绑定授权 state：换链接、离开页面都会自动取消旧循环。
 struct LoginView: View {
+    @Environment(\.appTheme) private var theme
+
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
 
     /// 登录域：国内版 cn / 国际版 global
     @State private var realm = "cn"
@@ -79,7 +83,7 @@ struct LoginView: View {
                     VStack(alignment: .leading, spacing: Metrics.s) {
                         HStack(spacing: Metrics.s) {
                             Image(systemName: timedOut ? "hourglass.badge.xmark" : "hourglass")
-                                .foregroundStyle(timedOut ? Color.orange : Accent.primary)
+                                .foregroundStyle(timedOut ? Color.orange : theme.primary)
                                 .symbolEffect(.pulse, options: .repeating, isActive: !timedOut)
                             Text(timedOut ? "授权超时" : "等待授权…")
                                 .font(.headline)
@@ -164,7 +168,7 @@ struct LoginView: View {
 
     private func addAPIKey() {
         Task {
-            guard let client = session.client() else { return }
+            guard let client = session.client(for: serverScope) else { return }
             isAddingKey = true
             defer { isAddingKey = false }
             let token = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -202,7 +206,7 @@ struct LoginView: View {
     }
 
     private func performStart() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         isStarting = true
         errorText = nil
         pollNote = nil
@@ -249,7 +253,7 @@ struct LoginView: View {
     }
 
     private func pollOnce(state: String) async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         do {
             let response = try await client.loginPoll(state: state)
             if response.done == true {

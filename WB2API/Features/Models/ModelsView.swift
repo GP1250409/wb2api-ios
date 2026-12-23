@@ -2,7 +2,11 @@ import SwiftUI
 
 /// 模型目录：搜索 + 默认/繁忙标记 + 详情导航 + 探测结果弹层。
 struct ModelsView: View {
+    @Environment(\.appTheme) private var theme
+
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
 
     @State private var models = Loader<ModelsResponse>()
     @State private var probes = Loader<JSONValue>()
@@ -18,6 +22,28 @@ struct ModelsView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
+            }
+
+            Section {
+                NavigationLink {
+                    ModelSpeedTestView()
+                } label: {
+                    HStack(spacing: Metrics.m) {
+                        Image(systemName: "speedometer")
+                            .font(.title3)
+                            .foregroundStyle(theme.primary)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("输出速度测试")
+                                .font(.callout.bold())
+                            Text("逐个测每个模型的 tok/s 与首字延迟")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } footer: {
+                Text("固定 prompt、串行测试，会消耗少量积分。")
             }
 
             Section {
@@ -110,12 +136,12 @@ struct ModelsView: View {
     }
 
     private func refreshModels() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await models.load { try await client.models() }
     }
 
     private func refreshProbes() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await probes.load { try await client.modelProbes() }
     }
 

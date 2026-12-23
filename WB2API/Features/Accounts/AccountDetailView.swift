@@ -4,17 +4,23 @@ import SwiftUI
 ///
 /// 刷新时重新调 `client.overview()`，按 uid 找回同一个账号。
 struct AccountDetailView: View {
+    @Environment(\.appTheme) private var theme
+
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @Environment(\.dismiss) private var dismiss
 
     @State private var model = AccountDetailModel()
     @State private var isLeaving = false
     @State private var isShowingRelogin = false
+    @State private var isArchived: Bool
 
     private let account: Account
 
     init(account: Account) {
         self.account = account
+        _isArchived = State(initialValue: ArchivedAccounts.isArchived(account))
     }
 
     var body: some View {
@@ -23,12 +29,12 @@ struct AccountDetailView: View {
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.m) {
-                if current.needsLogin {
+                if current.needsLogin && !IgnoredWarnings.isIgnored(current.uid) {
                     actionBanner(current)
                         .staggeredAppear(index: 0)
                 }
 
-                DetailHeaderCard(account: current)
+                DetailHeaderCard(account: current, isArchived: isArchived)
                     .staggeredAppear(index: current.needsLogin ? 1 : 0)
 
                 if let message = model.error {
@@ -75,8 +81,11 @@ struct AccountDetailView: View {
                 .staggeredAppear(index: 4)
 
                 ActionsCard(
+                    account: current,
                     busy: model.busy,
+                    isArchived: isArchived,
                     onAction: perform,
+                    onToggleArchive: toggleArchive,
                     onRemove: requestRemove
                 )
                 .staggeredAppear(index: 5)
@@ -88,7 +97,7 @@ struct AccountDetailView: View {
         .scrollIndicators(.hidden)
         .background {
             LinearGradient(
-                colors: [Accent.soft.opacity(0.8), Color.clear],
+                colors: [theme.soft.opacity(0.8), Color.clear],
                 startPoint: .top,
                 endPoint: .center
             )
@@ -99,7 +108,7 @@ struct AccountDetailView: View {
         .scaleEffect(isLeaving ? 0.96 : 1)
         .allowsHitTesting(!isLeaving)
         .refreshable {
-            await model.load(using: session.client(), syncBalance: true)
+            await model.load(using: session.client(for: serverScope), syncBalance: true)
         }
         .navigationTitle(current.displayName)
         .navigationBarTitleDisplayMode(.inline)
@@ -124,7 +133,11 @@ struct AccountDetailView: View {
         .toast($model.toast)
         .task {
             model.remember(account.uid)
-            await model.load(using: session.client())
+            await model.load(using: session.client(for: serverScope))
+        }
+        .onChange(of: current.needsLogin) { _, _ in
+            // 复活 / 重新登录成功后，自动归档状态要跟着解除。
+            isArchived = ArchivedAccounts.isArchived(model.current(account))
         }
     }
 
@@ -169,18 +182,29 @@ struct AccountDetailView: View {
     }
 
     private func reload() {
-        Task { await model.load(using: session.client(), syncBalance: true) }
+        Task { await model.load(using: session.client(for: serverScope), syncBalance: true) }
     }
 
     private func perform(_ command: AccountCommand) {
         Task {
-            await model.perform(command, on: model.current(account), using: session.client())
+            await model.perform(command, on: model.current(account), using: session.client(for: serverScope))
         }
+    }
+
+    private func toggleArchive() {
+        let current = model.current(account)
+        let target = !isArchived
+        ArchivedAccounts.setArchived(target, for: current)
+        isArchived = target
+        model.toast = Toast(
+            kind: .info,
+            text: target ? "已归档 · 不计入概览与数据统计" : "已移出归档"
+        )
     }
 
     private func requestRemove() {
         Task {
-            let removed = await model.remove(account, using: session.client())
+            let removed = await model.remove(account, using: session.client(for: serverScope))
             guard removed else { return }
             withAnimation(Motion.emphasized) {
                 isLeaving = true

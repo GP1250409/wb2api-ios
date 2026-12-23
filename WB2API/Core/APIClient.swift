@@ -4,6 +4,8 @@ import Foundation
 
 enum APIError: LocalizedError, Equatable {
     case unauthorized
+    case cloudflareAccessRequired
+    case unexpectedHTML
     case http(Int, String?)
     case decoding(String)
     case transport(String)
@@ -12,6 +14,8 @@ enum APIError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unauthorized: return "密钥无效或未填写"
+        case .cloudflareAccessRequired: return "需要完成 Cloudflare Access 验证，或登录已过期。请点「CF 邮箱验证」；已连接时到「更多 → 设置」重新验证。"
+        case .unexpectedHTML: return "服务器返回了网页而不是 JSON，请检查面板地址或先完成 CF 邮箱验证。"
         case .http(let code, let msg): return msg?.isEmpty == false ? msg : "HTTP \(code)"
         case .decoding(let detail): return "数据解析失败：\(detail)"
         case .transport(let detail): return detail
@@ -29,7 +33,7 @@ struct APIClient: Sendable {
     var apiKey: String
     var session: URLSession
 
-    init(baseURL: URL, apiKey: String, session: URLSession = .shared) {
+    init(baseURL: URL, apiKey: String, session: URLSession = .panel) {
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.session = session
@@ -73,7 +77,36 @@ struct APIClient: Sendable {
         return "\(stripped.prefix(120))"
     }
 
-    private func execute(_ req: URLRequest) async throws -> Data {        let data: Data
+    static func validateResponse(_ http: HTTPURLResponse, data: Data) throws {
+        let location = http.value(forHTTPHeaderField: "Location").flatMap { URL(string: $0, relativeTo: http.url) }
+        let targets = [http.url, location].compactMap { $0 }
+        let isAccess = targets.contains { url in
+            let host = url.host?.lowercased() ?? ""
+            return host == "cloudflareaccess.com" || host.hasSuffix(".cloudflareaccess.com")
+                || url.path.hasPrefix("/cdn-cgi/access/")
+        }
+        let html = http.value(forHTTPHeaderField: "Content-Type")?.lowercased().contains("text/html") == true
+        let prefix = String(data: data.prefix(4096), encoding: .utf8)?.lowercased() ?? ""
+        if isAccess || (html && (prefix.contains("cloudflare access") || prefix.contains("cloudflareaccess.com") || prefix.contains("/cdn-cgi/access/"))) {
+            throw APIError.cloudflareAccessRequired
+        }
+        if http.statusCode == 401 { throw APIError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else {
+            let raw = String(data: data.prefix(600), encoding: .utf8) ?? ""
+            throw APIError.http(http.statusCode, Self.humanMessage(raw, code: http.statusCode))
+        }
+        if html || prefix.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<!doctype html") || prefix.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<html") {
+            throw APIError.unexpectedHTML
+        }
+    }
+
+    private func execute(_ original: URLRequest) async throws -> Data {
+        var req = original
+        req.httpShouldHandleCookies = false
+        if let url = req.url, let header = await AccessCookieBridge.header(for: url) {
+            req.setValue(header, forHTTPHeaderField: "Cookie")
+        }
+        let data: Data
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: req)
@@ -85,11 +118,7 @@ struct APIClient: Sendable {
         guard let http = response as? HTTPURLResponse else {
             throw APIError.transport("无 HTTP 响应")
         }
-        if http.statusCode == 401 { throw APIError.unauthorized }
-        guard (200..<300).contains(http.statusCode) else {
-            let raw = String(data: data.prefix(600), encoding: .utf8) ?? ""
-            throw APIError.http(http.statusCode, Self.humanMessage(raw, code: http.statusCode))
-        }
+        try Self.validateResponse(http, data: data)
         return data
     }
 
@@ -123,6 +152,73 @@ struct APIClient: Sendable {
     func postVoid(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
         let req = try request(path: path, method: "POST", query: query, body: nil)
         return try await execute(req)
+    }
+
+    // MARK: 流式聊天（模型测速）
+
+    /// 流式调用 `/v1/chat/completions`，把 SSE 解析成增量事件。
+    ///
+    /// 只用于「模型输出速度」测试：固定 prompt、小 max_tokens，避免影响正常业务。
+    func streamChat(
+        model: String,
+        prompt: String,
+        maxTokens: Int,
+        temperature: Double = 0.6
+    ) -> AsyncThrowingStream<ChatStreamChunk, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let body: [String: Any] = [
+                        "model": model,
+                        "messages": [["role": "user", "content": prompt]],
+                        "max_tokens": maxTokens,
+                        "temperature": temperature,
+                        "stream": true,
+                        "stream_options": ["include_usage": true]
+                    ]
+                    let payload = try JSONSerialization.data(withJSONObject: body)
+                    var req = try request(path: "v1/chat/completions", method: "POST", query: [], body: payload, timeout: 180)
+                    req.httpShouldHandleCookies = false
+                    if let url = req.url, let header = await AccessCookieBridge.header(for: url) {
+                        req.setValue(header, forHTTPHeaderField: "Cookie")
+                    }
+                    let (bytes, response) = try await session.bytes(for: req)
+
+                    guard let http = response as? HTTPURLResponse else {
+                        throw APIError.transport("无 HTTP 响应")
+                    }
+                    let isHTML = http.value(forHTTPHeaderField: "Content-Type")?.lowercased().contains("text/html") == true
+                    if !(200..<300).contains(http.statusCode) || isHTML {
+                        var raw = Data()
+                        for try await byte in bytes {
+                            raw.append(byte)
+                            if raw.count >= 4096 { break }
+                        }
+                        try Self.validateResponse(http, data: raw)
+                    }
+
+                    for try await line in bytes.lines {
+                        try Task.checkCancellation()
+                        guard let event = ChatStreamParser.parse(line: line) else { continue }
+                        switch event {
+                        case .chunk(let chunk):
+                            continuation.yield(chunk)
+                        case .done:
+                            continuation.finish()
+                            return
+                        case .failure(let message):
+                            throw APIError.transport(message)
+                        }
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish(throwing: CancellationError())
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 }
 
@@ -191,12 +287,22 @@ extension APIClient {
         try await get("\(Self.apiPrefix)/tasks/jobs")
     }
 
-    /// 用量快照。hours 缺省 72；后端最大 1440（60 天），用于区间统计。
+    /// 用量快照。hours 缺省 72；后端最大 1440（60 天），用于滚动区间统计。
     func usage(hours: Int? = nil) async throws -> UsageSnapshot {
         var query: [URLQueryItem] = []
         if let hours, hours > 0 {
             query = [URLQueryItem(name: "hours", value: String(min(hours, 1440)))]
         }
+        return try await get("\(Self.apiPrefix)/usage", query: query)
+    }
+
+    /// 显式区间（unix 秒）：今日/昨日按自然日过滤 totals、分组与时序。
+    /// 区间由客户端按东八区算好再发，避免服务端/设备时区不一致把「今天」算错。
+    func usage(from: Date, to: Date) async throws -> UsageSnapshot {
+        let query = [
+            URLQueryItem(name: "from", value: String(Int(from.timeIntervalSince1970))),
+            URLQueryItem(name: "to", value: String(Int(to.timeIntervalSince1970)))
+        ]
         return try await get("\(Self.apiPrefix)/usage", query: query)
     }
 

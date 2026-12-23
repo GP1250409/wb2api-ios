@@ -2,12 +2,26 @@ import SwiftUI
 
 /// 余额趋势：7 / 14 / 30 天折线，附各账号汇总与每日变化。
 struct BalanceHistoryView: View {
+    @Environment(\.appTheme) private var theme
+
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var loader = Loader<BalanceHistory>()
     @State private var days = 7
+    /// 已归档账号不参与余额汇总（与数据页口径一致）。
+    @State private var archivedUIDs: Set<String> = []
+
+    private var allSeries: [BalanceSeries] {
+        loader.value?.series ?? []
+    }
 
     private var seriesList: [BalanceSeries] {
-        loader.value?.series ?? []
+        guard !archivedUIDs.isEmpty else { return allSeries }
+        return allSeries.filter { series in
+            guard let uid = series.uid, !uid.isEmpty else { return true }
+            return !archivedUIDs.contains(uid)
+        }
     }
 
     private var totalCurrent: Int {
@@ -44,7 +58,7 @@ struct BalanceHistoryView: View {
                 ContentUnavailableView {
                     Label("暂无余额数据", systemImage: "chart.xyaxis.line")
                 } description: {
-                    Text("面板还没有生成余额快照。")
+                    Text(allSeries.isEmpty ? "面板还没有生成余额快照。" : "归档账号之外没有余额数据。")
                 }
                 .listRowSeparator(.hidden)
             } else {
@@ -52,13 +66,17 @@ struct BalanceHistoryView: View {
                     LabeledContent("总余额") {
                         Text(Fmt.credits(totalCurrent))
                             .font(.metricSmall())
-                            .foregroundStyle(Accent.primary)
+                            .foregroundStyle(theme.primary)
                             .contentTransition(.numericText())
                     }
                     LabeledContent("账号数", value: "\(seriesList.count)")
                     LabeledContent("区间", value: "\(days) 天")
                 } header: {
                     Text("概览")
+                } footer: {
+                    if !archivedUIDs.isEmpty {
+                        Text("已排除 \(archivedUIDs.count) 个归档账号")
+                    }
                 }
 
                 Section {
@@ -123,20 +141,27 @@ struct BalanceHistoryView: View {
         }
         .navigationTitle("余额趋势")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .refreshable { await load(syncUpstream: true) }
         .task(id: days) { await load() }
     }
 
     // MARK: - 动作
 
-    private func load() async {
-        guard let client = session.client() else { return }
+    private func load(syncUpstream: Bool = false) async {
+        guard let client = session.client(for: serverScope) else { return }
+        if syncUpstream {
+            // 先触发一轮上游余额查询，账本才会落新流水/新基线（与积分历史同口径）。
+            await BalanceSync.refreshAll(client: client)
+        }
+        if let overview = try? await client.overview() {
+            archivedUIDs = ArchivedAccounts.archivedUIDs(in: overview.accounts)
+        }
         await loader.load { try await client.balanceHistory(days: days) }
     }
 
     private func retry() {
         loader.clearError()
-        Task { await load() }
+        Task { await load(syncUpstream: true) }
     }
 
     // MARK: - 展示

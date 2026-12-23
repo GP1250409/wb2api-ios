@@ -1,63 +1,58 @@
+import Combine
 import SwiftUI
 
-/// 「数据」Tab：用量总览（按账号 / 模型 / 域），并通往积分与余额历史。
+/// 「数据」Tab：一张主摘要卡 + 分组条形图 + 历史入口。
+///
+/// 归档账号（登录态失效）不参与统计：合计与账号排行按客户端减法排除，
+/// 模型 / 趋势维度面板只提供全局聚合，保持全量口径并在页脚说明。
 struct DataView: View {
+    @Environment(\.appTheme) private var theme
+
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var loader = Loader<UsageSnapshot>()
     @State private var dimension: UsageDimension = .account
+    /// 排行口径持久化：默认按积分消耗，直接回答「哪个模型最烧积分」。
+    @AppStorage("wb2api.usageMetric") private var metric: UsageMetric = .credits
     @State private var range: UsageRange = .days7
+    /// 已归档账号的 uid（从 overview 快照里读，用于排除统计）。
+    @State private var archivedUIDs: Set<String> = []
+
+    /// 排除归档账号后的展示用快照。
+    private var snapshot: UsageSnapshot? {
+        loader.value?.excluding(accounts: archivedUIDs)
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: Metrics.l) {
+                LazyVStack(alignment: .leading, spacing: Metrics.l) {
                     UsageRangePicker(selection: $range)
-                        .onChange(of: range) { _, newValue in changeRange(newValue) }
-
-                    UsageRangeSummaryCard(range: range, totals: loader.value?.totals)
-                        .staggeredAppear(index: 0)
-
-                    Picker("统计维度", selection: $dimension) {
-                        ForEach(UsageDimension.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("统计维度")
 
                     if let error = loader.error {
                         ErrorBanner(message: error, retry: retry)
                     }
 
-                    if loader.isLoading && loader.value == nil {
-                        LoadingSkeleton(rows: 5)
-                    } else if let snapshot = loader.value {
-                        UsageTotalsGrid(totals: snapshot.totals)
-                            .staggeredAppear(index: 1)
+                    DataUsageSummaryCard(
+                        range: range,
+                        totals: snapshot?.totals,
+                        isRefreshing: loader.isLoading
+                    )
 
-                        if dimension.groups(in: snapshot).isEmpty {
-                            ContentUnavailableView {
-                                Label("暂无分组数据", systemImage: "chart.bar")
-                            } description: {
-                                Text(dimension.emptyDescription)
-                            }
-                            .glassCard()
-                        } else {
-                            UsageBarChart(
-                                title: dimension.chartTitle,
-                                groups: dimension.groups(in: snapshot)
-                            )
-                            .staggeredAppear(index: 1)
-                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                content
-                                    .opacity(phase.isIdentity ? 1 : 0.6)
-                                    .scaleEffect(phase.isIdentity ? 1 : 0.98)
-                            }
+                    if isInitialLoading {
+                        LoadingSkeleton(rows: 4)
+                    } else if let snapshot {
+                        DataBreakdownSection(
+                            dimension: $dimension,
+                            metric: $metric,
+                            snapshot: snapshot
+                        )
+                        if !archivedUIDs.isEmpty {
+                            archivedNote
                         }
-
                         DataHistoryLinks()
-                            .staggeredAppear(index: 3)
-                    } else {
+                    } else if loader.error == nil {
                         ContentUnavailableView {
                             Label("暂无用量数据", systemImage: "chart.bar.xaxis")
                         } description: {
@@ -66,14 +61,26 @@ struct DataView: View {
                         .glassCard()
                     }
                 }
-                .padding(Metrics.m)
-                .animation(Motion.numeric, value: dimension)
-            .animation(Motion.numeric, value: range)
+                .padding(.horizontal, Metrics.m)
+                .padding(.top, Metrics.s)
+                .padding(.bottom, Metrics.tabBarClearance)
+            }
+            .scrollIndicators(.hidden)
+            .background {
+                LinearGradient(
+                    colors: [theme.soft.opacity(0.7), Color.clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+                .ignoresSafeArea()
             }
             .background(.background)
             .navigationTitle("数据")
             .refreshable { await load() }
-            .task { await load() }
+            .task(id: range) { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: .archivedAccountsDidChange)) { _ in
+                Task { await load() }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("刷新", systemImage: "arrow.clockwise", action: refresh)
@@ -89,20 +96,44 @@ struct DataView: View {
         }
     }
 
+    // MARK: - 派生
+
+    private var isInitialLoading: Bool {
+        loader.isLoading && loader.value == nil
+    }
+
+    /// 归档账号的说明：数字口径要讲清楚，避免和面板网页对不上。
+    private var archivedNote: some View {
+        Label(
+            "已排除 \(archivedUIDs.count) 个归档账号：请求 / Token / 积分合计与账号排行不含它们；延迟、缓存命中、模型与趋势仍为面板全量口径。",
+            systemImage: "archivebox"
+        )
+        .font(.caption2)
+        .foregroundStyle(.tertiary)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Metrics.xs)
+    }
+
     // MARK: - 动作
 
     private func load() async {
-        guard let client = session.client() else { return }
-        let hours = range.hours
-        await loader.load { try await client.usage(hours: hours) }
+        guard let client = session.client(for: serverScope) else { return }
+        // 归档状态来自账号快照；失败不影响用量读取（只是不排除）。
+        if let overview = try? await client.overview() {
+            archivedUIDs = ArchivedAccounts.archivedUIDs(in: overview.accounts)
+        }
+        if let window = range.window() {
+            await loader.load(force: true) {
+                try await client.usage(from: window.from, to: window.to)
+            }
+        } else {
+            await loader.load(force: true) {
+                try await client.usage(hours: range.hours)
+            }
+        }
     }
 
     private func refresh() {
-        Task { await load() }
-    }
-
-    /// 切区间 = 换一组数据，重新拉（range 已被 onChange 赋值）。
-    private func changeRange(_ newValue: UsageRange) {
         Task { await load() }
     }
 

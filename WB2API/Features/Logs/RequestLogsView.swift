@@ -2,7 +2,11 @@ import SwiftUI
 
 /// 请求日志：请求指标块 + 最近请求流水。
 struct RequestLogsView: View {
+    @Environment(\.appTheme) private var theme
+
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
 
     @State private var metrics = Loader<RequestMetrics>()
     @State private var logs = Loader<JSONValue>()
@@ -26,7 +30,7 @@ struct RequestLogsView: View {
                             title: "成功率",
                             value: value.successRateLabel,
                             caption: "HTTP \(value.httpSuccessRateLabel)",
-                            tint: Accent.primary
+                            tint: theme.primary
                         )
                         StatTile(title: "平均耗时", value: value.avgDurationLabel)
                         StatTile(title: "进行中", value: value.inFlightLabel, caption: "此刻仍在处理")
@@ -81,7 +85,7 @@ struct RequestLogsView: View {
     }
 
     private func refreshAll() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await metrics.load { try await client.requestMetrics() }
         await logs.load { try await client.requestLogs(limit: 150) }
     }

@@ -10,6 +10,8 @@ struct OverviewDigest: Equatable, Sendable {
     let healthy: Int
     let cooling: Int
     let disabled: Int
+    /// 已归档账号数（登录态失效默认归档，不计入 total/healthy/积分/成功率）。
+    let archived: Int
     let totalCredits: Int
     let requests: Int
     /// 缓存命中率（来自 usage.totals）
@@ -19,29 +21,36 @@ struct OverviewDigest: Equatable, Sendable {
     /// 最近一批积分到期："11-21 · 剩 4,700"
     let earliestExpiry: String?
     let successRate: Double?
-    let inFlightFull: Bool
+    /// 在途并发已占满的账号数（后端 `in_flight_full`，是 `healthy` 的子集；
+    /// 只有全部可用账号都占满才意味着新请求真的要等空位）。
+    let inFlightFullCount: Int
     let earliestRecovery: String?
     /// 今日消耗 tokens（由 usage 小时桶聚合；无数据为 nil）
     let todayTokens: Int?
+    /// 「需重新登录」里已被用户忽略提醒的账号数（概览健康卡据此降级）。
+    let ignoredNeedsLoginCount: Int
 
     init(overview: OverviewResponse, usage: UsageSnapshot? = nil) {
-        let accounts = overview.accounts
-        total = overview.total
-        healthy = overview.healthy ?? accounts.filter(\.isHealthy).count
-        cooling = overview.cooling ?? accounts.filter(\.isCooling).count
-        disabled = overview.disabled ?? accounts.filter(\.isDisabled).count
-        totalCredits = overview.totalCredits
+        let policy = ArchivedAccounts.load()
+        let accounts = overview.accounts.filter { !policy.isArchived($0) }
+        archived = overview.accounts.count - accounts.count
+        total = accounts.count
+        healthy = accounts.filter(\.isHealthy).count
+        cooling = accounts.filter(\.isCooling).count
+        disabled = accounts.filter(\.isDisabled).count
+        totalCredits = accounts.compactMap(\.credits).reduce(0, +)
         requests = accounts.compactMap { $0.tokenUsage?.requestCount }.reduce(0, +)
         cacheHitRate = usage?.totals?.cacheHitRate
         avgLatencyMs = usage?.totals?.avgLatencyMs
         earliestExpiry = Self.earliestExpiryText(in: accounts)
-        inFlightFull = overview.isInFlightFull
+        inFlightFullCount = overview.inFlightFull ?? 0
 
         let successes = accounts.compactMap(\.successCount).reduce(0, +)
         successRate = requests > 0 ? min(Double(successes) / Double(requests), 1) : nil
 
         earliestRecovery = Self.earliestRecovery(in: accounts)
         todayTokens = usage.flatMap { Self.todayTokens(in: $0) }
+        ignoredNeedsLoginCount = accounts.filter { $0.needsLogin && IgnoredWarnings.isIgnored($0.uid) }.count
     }
 
     // MARK: 派生
@@ -55,10 +64,15 @@ struct OverviewDigest: Equatable, Sendable {
 
     /// 一句人话状态。
     var headline: String {
-        guard total > 0 else { return "等待账号接入" }
+        guard total > 0 else { return archived > 0 ? "账号都已归档" : "等待账号接入" }
         if healthy == total { return "池子状态良好" }
         if healthyRatio >= 0.6 { return "部分账号需要关注" }
         return "池子压力较大"
+    }
+
+    /// 归档账号的一句话说明（只统计在用账号）。
+    var archivedLine: String? {
+        archived > 0 ? "\(archived) 个账号已归档 · 不计入统计" : nil
     }
 
     var coolingLine: String {

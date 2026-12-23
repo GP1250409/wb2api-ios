@@ -5,17 +5,36 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS Runner"
+        required: false
+        default: "macos-26-intel"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
 
 jobs:
-  test:
-    name: 单元测试
-    runs-on: macos-15
-    timeout-minutes: 40
+  build-and-test:
+    name: 单元测试与无签名 IPA
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - name: 安装 XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            if curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip \
+              && unzip -qo /tmp/xcodegen.zip -d /tmp/xcodegen-pkg \
+              && [ -f /tmp/xcodegen-pkg/xcodegen/install.sh ]; then
+              (cd /tmp/xcodegen-pkg/xcodegen && sudo ./install.sh)
+            else
+              brew install xcodegen
+            fi
+          fi
+          xcodegen --version
 
       - name: 生成工程
         run: xcodegen generate
@@ -52,28 +71,8 @@ jobs:
         with:
           name: test-log
           path: /tmp/test.log
+          if-no-files-found: ignore
           retention-days: 7
-
-  ipa:
-    name: 无签名 IPA
-    needs: test
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 安装 XcodeGen
-        run: brew install xcodegen
-
-      - name: 生成工程
-        run: xcodegen generate
-
-      - name: 选择最新 Xcode（需要 iOS 26 SDK）
-        run: |
-          CANDIDATE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          echo "使用 $CANDIDATE"
-          sudo xcode-select -s "$CANDIDATE"
-          xcodebuild -version
 
       - name: 编译真机包（未签名）
         run: |

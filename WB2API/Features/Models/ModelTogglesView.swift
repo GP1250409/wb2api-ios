@@ -5,9 +5,13 @@ import SwiftUI
 /// 状态来自 `overview.accounts[].model_off`，写入走 `POST accounts/{uid}/model_toggle`
 /// （后端字段是 `off`，不是 `enabled`）。
 struct ModelTogglesView: View {
+    @Environment(\.appTheme) private var theme
+
     let account: Account
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var models: [ModelInfo] = []
     @State private var offModels: Set<String> = []
     @State private var query = ""
@@ -115,7 +119,7 @@ struct ModelTogglesView: View {
                 }
             }
         }
-        .tint(Accent.primary)
+        .tint(theme.primary)
         .disabled(busy.contains(id))
     }
 
@@ -148,7 +152,7 @@ struct ModelTogglesView: View {
     // MARK: - 动作
 
     private func load() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -181,7 +185,7 @@ struct ModelTogglesView: View {
         }
         Task {
             defer { busy.remove(id) }
-            guard let client = session.client() else {
+            guard let client = session.client(for: serverScope) else {
                 offModels = previous
                 return
             }

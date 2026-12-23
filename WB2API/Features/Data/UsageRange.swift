@@ -1,17 +1,20 @@
-import SwiftUI
+import Foundation
 
-/// 用量统计区间：后端 `GET usage?hours=` 支持到 1440 小时（60 天）。
-enum UsageRange: Int, CaseIterable, Identifiable {
-    case days3 = 72
-    case days7 = 168
-    case days30 = 720
-    case all = 1440
+/// 用量统计区间：今日/昨日按东八区自然日，其余为后端滚动小时窗口。
+enum UsageRange: String, CaseIterable, Identifiable, Sendable {
+    case today
+    case yesterday
+    case days3
+    case days7
+    case days30
+    case all
 
-    var id: Int { rawValue }
-    var hours: Int { rawValue }
+    var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .today: return "今日"
+        case .yesterday: return "昨日"
         case .days3: return "3 天"
         case .days7: return "7 天"
         case .days30: return "30 天"
@@ -21,6 +24,8 @@ enum UsageRange: Int, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
+        case .today: return "今天 00:00 至今"
+        case .yesterday: return "昨天 00:00–24:00"
         case .days3: return "最近 72 小时"
         case .days7: return "最近 7 天"
         case .days30: return "最近 30 天"
@@ -28,102 +33,55 @@ enum UsageRange: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// 用来算日均；总计按实际覆盖天数估，至少 1 天。
+    /// 滚动窗口小时数；今日/昨日用显式自然日区间，返回 nil。
+    var hours: Int? {
+        switch self {
+        case .today, .yesterday: return nil
+        case .days3: return 72
+        case .days7: return 168
+        case .days30: return 720
+        case .all: return 1440
+        }
+    }
+
+    var isSingleDay: Bool {
+        self == .today || self == .yesterday
+    }
+
+    /// 今日/昨日的 [from, to]；后端用 unix 秒过滤所有口径（totals/分组/时序）。
+    func window(now: Date = Date()) -> (from: Date, to: Date)? {
+        switch self {
+        case .today, .yesterday:
+            break
+        default:
+            return nil
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let todayStart = calendar.startOfDay(for: now)
+
+        switch self {
+        case .today:
+            return (todayStart, now)
+        case .yesterday:
+            let yesterdayStart = calendar.date(byAdding: .day, value: -1, to: todayStart)
+                ?? todayStart.addingTimeInterval(-86_400)
+            // 后端区间是闭区间（桶起点 <= to），减 1 秒排除今天 00:00 的桶。
+            return (yesterdayStart, todayStart.addingTimeInterval(-1))
+        default:
+            return nil
+        }
+    }
+
+    /// 用来算日均；单日区间按 1 天，总计按实际覆盖天数估。
     func days(coveredHours: Double) -> Double {
         switch self {
+        case .today, .yesterday: return 1
         case .days3: return 3
         case .days7: return 7
         case .days30: return 30
         case .all: return max(coveredHours / 24, 1)
         }
-    }
-}
-
-/// 区间选择器：横向胶囊 chips。
-struct UsageRangePicker: View {
-    @Binding var selection: UsageRange
-
-    var body: some View {
-        HStack(spacing: Metrics.s) {
-            ForEach(UsageRange.allCases) { item in
-                Button {
-                    withAnimation(Motion.snappy) { selection = item }
-                } label: {
-                    Text(item.title)
-                        .font(.footnote.weight(selection == item ? .bold : .regular))
-                        .foregroundStyle(selection == item ? Color.white : Color.primary)
-                        .padding(.horizontal, Metrics.m)
-                        .padding(.vertical, Metrics.s - 2)
-                        .background {
-                            if selection == item {
-                                Capsule().fill(Accent.primary)
-                            } else {
-                                Capsule().fill(.quaternary.opacity(0.5))
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == item ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-/// 区间消耗总览：大号 token 总量 + 请求 / 积分 / 日均。
-struct UsageRangeSummaryCard: View {
-    let range: UsageRange
-    let totals: UsageTotals?
-
-    private var tokens: Int { totals?.totalTokens ?? 0 }
-    private var requests: Int { totals?.requests ?? 0 }
-    private var credits: Double { totals?.credits ?? 0 }
-
-    /// 后端窗口内的小时数：用请求桶推不出来，直接用区间定义（总计按数据起始时间估）。
-    private var perDayTokens: String {
-        let days = range.days(coveredHours: 24 * 30)
-        return Fmt.tokens(Int(Double(tokens) / days))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.s) {
-            SectionHeader(title: "区间消耗", subtitle: range.subtitle)
-
-            VStack(alignment: .leading, spacing: Metrics.s) {
-                HStack(alignment: .firstTextBaseline, spacing: Metrics.xs) {
-                    Text(Fmt.tokens(tokens))
-                        .font(.system(size: 40, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    Text("tokens")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: Metrics.s) {
-                    stat("请求", Fmt.compact(requests))
-                    stat("积分", Fmt.creditsDouble(credits))
-                    stat("日均", perDayTokens)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Metrics.m)
-            .glassCard(padding: 0, cornerRadius: Metrics.radiusM)
-        }
-    }
-
-    private func stat(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.callout.bold().monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
