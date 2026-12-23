@@ -9,6 +9,8 @@ struct LogsView: View {
 
     @Environment(SessionStore.self) private var session
 
+    @Environment(\.serverScope) private var serverScope
+
     @State private var logs = Loader<LogsResponse>()
     @State private var channel: LogChannel = .all
     @State private var isAutoRefreshEnabled = true
@@ -153,7 +155,7 @@ struct LogsView: View {
     }
 
     private func refreshLogs() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await logs.load { try await client.logs() }
     }
 

@@ -9,6 +9,8 @@ struct DataUsageSummaryCard: View {
     let range: UsageRange
     let totals: UsageTotals?
     var isRefreshing = false
+    var subtitleOverride: String? = nil
+    var dailyTextOverride: String? = nil
 
     private var tokens: Int? { totals?.totalTokens }
     private var requests: Int? { totals?.requests }
@@ -22,6 +24,7 @@ struct DataUsageSummaryCard: View {
     }
 
     private var dailyText: String {
+        if let dailyTextOverride { return dailyTextOverride }
         guard let dailyTokens else { return "—" }
         return Fmt.tokens(dailyTokens)
     }
@@ -55,7 +58,7 @@ struct DataUsageSummaryCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(cardTitle)
                         .font(.headline)
-                    Text(range.subtitle)
+                    Text(subtitleOverride ?? range.subtitle)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

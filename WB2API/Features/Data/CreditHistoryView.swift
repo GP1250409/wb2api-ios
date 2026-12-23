@@ -6,6 +6,7 @@ import SwiftUI
 /// （`POST /balance_all`），否则只是重读本地账本，看到的历史不会变。
 struct CreditHistoryView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(\.serverScope) private var serverScope
     @State private var loader = Loader<CreditHistory>()
     @State private var isSyncing = false
     /// 已归档账号的流水不参与净变动汇总（与数据页口径一致）。
@@ -90,7 +91,7 @@ struct CreditHistoryView: View {
     /// - Parameter syncUpstream: true 时先触发后端全量刷新余额（会真实请求一轮上游），
     ///   账本落新流水后再读历史。
     private func load(syncUpstream: Bool = false) async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         if let overview = try? await client.overview() {
             archivedUIDs = ArchivedAccounts.archivedUIDs(in: overview.accounts)
         }

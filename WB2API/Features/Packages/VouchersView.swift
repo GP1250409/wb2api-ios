@@ -10,6 +10,8 @@ struct VouchersView: View {
     @Environment(\.appTheme) private var theme
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var loader = Loader<VoucherResponse>()
     @State private var toast: Toast?
 
@@ -93,7 +95,7 @@ struct VouchersView: View {
     }
 
     private func load() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await loader.load { try await client.vouchers() }
     }
 

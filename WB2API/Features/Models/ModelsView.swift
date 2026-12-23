@@ -6,6 +6,8 @@ struct ModelsView: View {
 
     @Environment(SessionStore.self) private var session
 
+    @Environment(\.serverScope) private var serverScope
+
     @State private var models = Loader<ModelsResponse>()
     @State private var probes = Loader<JSONValue>()
     @State private var searchText = ""
@@ -134,12 +136,12 @@ struct ModelsView: View {
     }
 
     private func refreshModels() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await models.load { try await client.models() }
     }
 
     private func refreshProbes() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await probes.load { try await client.modelProbes() }
     }
 

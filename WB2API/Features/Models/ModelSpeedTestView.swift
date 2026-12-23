@@ -5,6 +5,8 @@ struct ModelSpeedTestView: View {
     @Environment(\.appTheme) private var theme
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var models = Loader<ModelsResponse>()
     @State private var runner = ModelSpeedRunner()
     @State private var searchText = ""
@@ -225,7 +227,7 @@ struct ModelSpeedTestView: View {
     }
 
     private func load(force: Bool = false) async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await models.load(force: force) {
             try await client.models()
         }

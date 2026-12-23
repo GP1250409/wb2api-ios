@@ -6,6 +6,8 @@ struct RequestLogsView: View {
 
     @Environment(SessionStore.self) private var session
 
+    @Environment(\.serverScope) private var serverScope
+
     @State private var metrics = Loader<RequestMetrics>()
     @State private var logs = Loader<JSONValue>()
 
@@ -83,7 +85,7 @@ struct RequestLogsView: View {
     }
 
     private func refreshAll() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await metrics.load { try await client.requestMetrics() }
         await logs.load { try await client.requestLogs(limit: 150) }
     }

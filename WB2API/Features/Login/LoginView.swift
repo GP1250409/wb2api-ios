@@ -8,6 +8,8 @@ struct LoginView: View {
 
     @Environment(SessionStore.self) private var session
 
+    @Environment(\.serverScope) private var serverScope
+
     /// 登录域：国内版 cn / 国际版 global
     @State private var realm = "cn"
     @State private var startResponse: LoginStartResponse?
@@ -166,7 +168,7 @@ struct LoginView: View {
 
     private func addAPIKey() {
         Task {
-            guard let client = session.client() else { return }
+            guard let client = session.client(for: serverScope) else { return }
             isAddingKey = true
             defer { isAddingKey = false }
             let token = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -204,7 +206,7 @@ struct LoginView: View {
     }
 
     private func performStart() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         isStarting = true
         errorText = nil
         pollNote = nil
@@ -251,7 +253,7 @@ struct LoginView: View {
     }
 
     private func pollOnce(state: String) async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         do {
             let response = try await client.loginPoll(state: state)
             if response.done == true {

@@ -5,6 +5,8 @@ struct BalanceHistoryView: View {
     @Environment(\.appTheme) private var theme
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var loader = Loader<BalanceHistory>()
     @State private var days = 7
     /// 已归档账号不参与余额汇总（与数据页口径一致）。
@@ -139,14 +141,18 @@ struct BalanceHistoryView: View {
         }
         .navigationTitle("余额趋势")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .refreshable { await load(syncUpstream: true) }
         .task(id: days) { await load() }
     }
 
     // MARK: - 动作
 
-    private func load() async {
-        guard let client = session.client() else { return }
+    private func load(syncUpstream: Bool = false) async {
+        guard let client = session.client(for: serverScope) else { return }
+        if syncUpstream {
+            // 先触发一轮上游余额查询，账本才会落新流水/新基线（与积分历史同口径）。
+            await BalanceSync.refreshAll(client: client)
+        }
         if let overview = try? await client.overview() {
             archivedUIDs = ArchivedAccounts.archivedUIDs(in: overview.accounts)
         }
@@ -155,7 +161,7 @@ struct BalanceHistoryView: View {
 
     private func retry() {
         loader.clearError()
-        Task { await load() }
+        Task { await load(syncUpstream: true) }
     }
 
     // MARK: - 展示

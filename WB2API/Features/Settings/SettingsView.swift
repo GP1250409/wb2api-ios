@@ -3,6 +3,7 @@ import SwiftUI
 /// 设置：服务器地址、访问密钥、连接测试、关于与退出登录。
 struct SettingsView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(\.serverScope) private var serverScope
     @Environment(\.appTheme) private var theme
     @AppStorage(AppTheme.storageKey) private var accentName = AccentChoice.violet.rawValue
 
@@ -22,14 +23,11 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        @Bindable var session = session
-
         Form {
             Section {
-                TextField("https://…", text: $session.baseURLString)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .autocorrectionDisabled()
+                Text("地址与后端类型请在顶部服务器菜单的「管理服务器」中修改。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
 
                 LabeledContent("当前地址", value: session.baseURLString)
                     .font(.footnote)
@@ -38,6 +36,16 @@ struct SettingsView: View {
                 Text("服务器")
             } footer: {
                 Text("支持自建面板地址；不带协议时自动补 https://。")
+            }
+
+            Section {
+                AccessLoginButton(address: session.baseURLString, probePath: session.backend.accessProbe) {
+                    testMessage = nil
+                }
+            } header: {
+                Text("Cloudflare Access")
+            } footer: {
+                Text("CF 登录按站点保存。验证过期后在此重新登录；邮箱验证码不需要发送给任何人。")
             }
 
             Section {
@@ -132,8 +140,11 @@ struct SettingsView: View {
     }
 
     private func saveKey() {
-        session.update(apiKey: keyDraft)
-        toast = Toast(kind: .success, text: "密钥已保存")
+        if session.update(apiKey: keyDraft) {
+            toast = Toast(kind: .success, text: "当前服务器密钥已保存")
+        } else {
+            toast = Toast(kind: .failure, text: session.credentialError ?? "密钥未能保存")
+        }
     }
 
     private func testConnection() {
@@ -141,7 +152,7 @@ struct SettingsView: View {
     }
 
     private func performTest() async {
-        guard let client = session.client() else {
+        guard let client = session.client(for: serverScope) else {
             testPassed = false
             testMessage = "请先填写服务器地址"
             return

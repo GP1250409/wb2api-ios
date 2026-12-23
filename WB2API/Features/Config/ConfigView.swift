@@ -3,6 +3,7 @@ import SwiftUI
 /// 配置：网页端同款中文分区 + 未映射键的原始表单 + 高级 JSON 编辑。
 struct ConfigView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(\.serverScope) private var serverScope
     @State private var editor = ConfigEditor()
     @State private var isLoading = false
     @State private var errorText: String?
@@ -136,7 +137,7 @@ struct ConfigView: View {
     // MARK: - 动作
 
     private func load() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -157,7 +158,7 @@ struct ConfigView: View {
     }
 
     private func performSave() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         guard !editor.hasInvalidFields else {
             toast = Toast(kind: .failure, text: "有字段格式不正确，修正后再保存")
             return

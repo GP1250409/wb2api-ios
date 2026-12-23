@@ -7,6 +7,8 @@ struct AccountDetailView: View {
     @Environment(\.appTheme) private var theme
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @Environment(\.dismiss) private var dismiss
 
     @State private var model = AccountDetailModel()
@@ -106,7 +108,7 @@ struct AccountDetailView: View {
         .scaleEffect(isLeaving ? 0.96 : 1)
         .allowsHitTesting(!isLeaving)
         .refreshable {
-            await model.load(using: session.client(), syncBalance: true)
+            await model.load(using: session.client(for: serverScope), syncBalance: true)
         }
         .navigationTitle(current.displayName)
         .navigationBarTitleDisplayMode(.inline)
@@ -131,7 +133,7 @@ struct AccountDetailView: View {
         .toast($model.toast)
         .task {
             model.remember(account.uid)
-            await model.load(using: session.client())
+            await model.load(using: session.client(for: serverScope))
         }
         .onChange(of: current.needsLogin) { _, _ in
             // 复活 / 重新登录成功后，自动归档状态要跟着解除。
@@ -180,12 +182,12 @@ struct AccountDetailView: View {
     }
 
     private func reload() {
-        Task { await model.load(using: session.client(), syncBalance: true) }
+        Task { await model.load(using: session.client(for: serverScope), syncBalance: true) }
     }
 
     private func perform(_ command: AccountCommand) {
         Task {
-            await model.perform(command, on: model.current(account), using: session.client())
+            await model.perform(command, on: model.current(account), using: session.client(for: serverScope))
         }
     }
 
@@ -202,7 +204,7 @@ struct AccountDetailView: View {
 
     private func requestRemove() {
         Task {
-            let removed = await model.remove(account, using: session.client())
+            let removed = await model.remove(account, using: session.client(for: serverScope))
             guard removed else { return }
             withAnimation(Motion.emphasized) {
                 isLeaving = true

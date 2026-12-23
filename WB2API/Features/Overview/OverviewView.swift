@@ -8,6 +8,8 @@ struct OverviewView: View {
     @Environment(\.appTheme) private var theme
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = OverviewModel()
 
@@ -86,7 +88,7 @@ struct OverviewView: View {
             }
             .background(.background)
             .refreshable {
-                await model.load(using: session.client(), syncBalance: true)
+                await model.load(using: session.client(for: serverScope), syncBalance: true)
             }
             .navigationDestination(for: Account.self) { account in
                 AccountDetailView(account: account)
@@ -94,14 +96,14 @@ struct OverviewView: View {
             .toolbar(.hidden, for: .navigationBar)
             .toast($model.toast)
             .onAppear {
-                Task { await model.refreshIfStale(after: 5, using: session.client()) }
+                Task { await model.refreshIfStale(after: 5, using: session.client(for: serverScope)) }
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
-                Task { await model.refreshIfStale(after: 5, using: session.client()) }
+                Task { await model.refreshIfStale(after: 5, using: session.client(for: serverScope)) }
             }
             .onReceive(NotificationCenter.default.publisher(for: .archivedAccountsDidChange)) { _ in
-                Task { await model.load(using: session.client()) }
+                Task { await model.load(using: session.client(for: serverScope)) }
             }
         }
     }
@@ -122,10 +124,10 @@ struct OverviewView: View {
     }
 
     private func reload() {
-        Task { await model.load(using: session.client(), syncBalance: true) }
+        Task { await model.load(using: session.client(for: serverScope), syncBalance: true) }
     }
 
     private func runBatch(_ action: BatchAction) {
-        Task { await model.run(action, using: session.client()) }
+        Task { await model.run(action, using: session.client(for: serverScope)) }
     }
 }

@@ -4,9 +4,9 @@ import SwiftUI
 /// 任务：队列状态 + 批量操作 + 扫描结果（逐账号/逐任务勾选）+ 作业列表。
 struct TasksView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(\.serverScope) private var serverScope
 
     @State private var queue = Loader<TaskQueue>()
-    @State private var jobs = Loader<JSONValue>()
     @State private var scannedTasks: [AccountTask] = []
     @State private var selected: Set<String> = []
     @State private var runner = TaskRunController()
@@ -21,7 +21,7 @@ struct TasksView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Metrics.m) {
-                    if let message = queue.error ?? jobs.error {
+                    if let message = queue.error {
                         ErrorBanner(message: message, retry: retry)
                     }
 
@@ -47,7 +47,6 @@ struct TasksView: View {
                             onRunOne: runSingle(_:),
                             onAction: { task, action in perform(action, on: task) }
                         )
-                        JobListView(jobs: jobs.value)
                     }
                 }
                 .padding(.horizontal, Metrics.m)
@@ -150,14 +149,13 @@ struct TasksView: View {
     }
 
     private func refreshAll() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         await queue.load { try await client.taskQueue() }
-        await jobs.load { try await client.taskJobs() }
     }
 
     /// 归档状态只需在进入页面 / 归档变化时读一次，不跟着 10 秒轮询打接口。
     private func loadArchive() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         if let overview = try? await client.overview() {
             archivedUIDs = ArchivedAccounts.archivedUIDs(in: overview.accounts)
             // 归档账号的任务不再展示，顺手清掉它们的勾选，避免底部计数虚高。
@@ -203,7 +201,7 @@ struct TasksView: View {
         Task {
             isScanning = true
             defer { isScanning = false }
-            guard let client = session.client() else {
+            guard let client = session.client(for: serverScope) else {
                 toast = Toast(kind: .failure, text: "尚未配置服务器地址")
                 return
             }
@@ -248,7 +246,7 @@ struct TasksView: View {
         let tasks = selectedTasks
         guard !tasks.isEmpty else { return }
         Task {
-            guard let client = session.client() else {
+            guard let client = session.client(for: serverScope) else {
                 toast = Toast(kind: .failure, text: "尚未配置服务器地址")
                 return
             }
@@ -272,7 +270,7 @@ struct TasksView: View {
         Task {
             busyTaskID = task.id
             defer { busyTaskID = nil }
-            guard let client = session.client() else { return }
+            guard let client = session.client(for: serverScope) else { return }
             do {
                 let outcome = try await client.runTask(uid: task.uid, code: task.code)
                 toast = Toast(
@@ -291,7 +289,7 @@ struct TasksView: View {
         Task {
             busyTaskID = task.id
             defer { busyTaskID = nil }
-            guard let client = session.client() else {
+            guard let client = session.client(for: serverScope) else {
                 toast = Toast(kind: .failure, text: "尚未配置服务器地址")
                 return
             }
@@ -323,7 +321,7 @@ struct TasksView: View {
 
     /// 批量刷新若干账号的任务状态并回填（避免整页重扫）。
     private func refreshTasks(for uids: Set<String>) async {
-        guard let client = session.client(), !uids.isEmpty else { return }
+        guard let client = session.client(for: serverScope), !uids.isEmpty else { return }
         for uid in uids {
             guard let sample = scannedTasks.first(where: { $0.uid == uid }) else { continue }
             do {
@@ -344,7 +342,7 @@ struct TasksView: View {
     }
 
     private func runBatch(_ action: String, title: String, successText: String) async {
-        guard let client = session.client() else {
+        guard let client = session.client(for: serverScope) else {
             toast = Toast(kind: .failure, text: "尚未配置服务器地址")
             return
         }

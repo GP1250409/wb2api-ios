@@ -9,6 +9,8 @@ struct DataView: View {
     @Environment(\.appTheme) private var theme
 
     @Environment(SessionStore.self) private var session
+
+    @Environment(\.serverScope) private var serverScope
     @State private var loader = Loader<UsageSnapshot>()
     @State private var dimension: UsageDimension = .account
     /// 排行口径持久化：默认按积分消耗，直接回答「哪个模型最烧积分」。
@@ -115,7 +117,7 @@ struct DataView: View {
     // MARK: - 动作
 
     private func load() async {
-        guard let client = session.client() else { return }
+        guard let client = session.client(for: serverScope) else { return }
         // 归档状态来自账号快照；失败不影响用量读取（只是不排除）。
         if let overview = try? await client.overview() {
             archivedUIDs = ArchivedAccounts.archivedUIDs(in: overview.accounts)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 用量统计区间：今日/昨日按东八区自然日，其余为后端滚动小时窗口。
-enum UsageRange: String, CaseIterable, Identifiable {
+enum UsageRange: String, CaseIterable, Identifiable, Sendable {
     case today
     case yesterday
     case days3
